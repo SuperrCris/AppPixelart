@@ -1,10 +1,6 @@
-import 'dart:convert';
-
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:pixelartapp/pixel.dart';
-import 'package:flutter_colorpicker/flutter_colorpicker.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 
 void main() {
   runApp(MainApp());
@@ -119,19 +115,29 @@ class Lienzo extends State<MainApp> {
                   ],
                 ),
               ),
-              DropdownButton<Operaciones>(
-                value: _selectedOperacion,
-                items: Operaciones.values.map((op) {
-                  return DropdownMenuItem<Operaciones>(
-                    value: op,
-                    child: Text(op.toString().split('.').last),
-                  );
-                }).toList(),
-                onChanged: (Operaciones? newValue) {
-                  setState(() {
-                    _selectedOperacion = newValue!;
-                  });
-                },
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  DropdownButton<Operaciones>(
+                    value: _selectedOperacion,
+                    items: Operaciones.values.map((op) {
+                      return DropdownMenuItem<Operaciones>(
+                        value: op,
+                        child: Text(op.toString().split('.').last),
+                      );
+                    }).toList(),
+                    onChanged: (Operaciones? newValue) {
+                      setState(() {
+                        _selectedOperacion = newValue!;
+                      });
+                    },
+                  ),
+                  SizedBox(width: 16),
+                  ElevatedButton(
+                    onPressed: exportarLienzo,
+                    child: Text('Exportar'),
+                  ),
+                ],
               ),
               SizedBox(
                 height: 300,
@@ -152,8 +158,8 @@ class Lienzo extends State<MainApp> {
                       return Pixel(
                         color: pixeles[row][col],
                         index: index,
-                        accion: () async {
-                          List<int> nuevoColor = await enviarComandoAOctave(
+                        accion: () {
+                          Color nuevoColor = aplicarOperacion(
                             Color.fromARGB(
                               255,
                               coloractual[0],
@@ -164,12 +170,7 @@ class Lienzo extends State<MainApp> {
                             _selectedOperacion,
                           );
                           setState(() {
-                            pixeles[row][col] = Color.fromARGB(
-                              nuevoColor[0],
-                              nuevoColor[1],
-                              nuevoColor[2],
-                              nuevoColor[3],
-                            );
+                            pixeles[row][col] = nuevoColor;
                           });
                         },
                       );
@@ -184,99 +185,91 @@ class Lienzo extends State<MainApp> {
     );
   }
 
-  Future<List<int>> enviarComandoAOctave(
-    Color pixelnuevo,
-    Color pixelfondo,
-    Operaciones op,
-  ) async {
-    String comando;
-    StringBuffer res = StringBuffer();
-    res.write(
-      "A=[${pixelnuevo.r},${pixelnuevo.g},${pixelnuevo.b}];B=[${pixelfondo.r},${pixelfondo.g},${pixelfondo.b}];resultado=",
-    );
+  Color aplicarOperacion(Color pixelnuevo, Color pixelfondo, Operaciones op) {
+    // Normalize colors to 0-1 range for calculations
+    double r1 = pixelnuevo.r;
+    double g1 = pixelnuevo.g;
+    double b1 = pixelnuevo.b;
+    
+    double r2 = pixelfondo.r;
+    double g2 = pixelfondo.g;
+    double b2 = pixelfondo.b;
+    
+    double resultR, resultG, resultB;
+    
     switch (op) {
-      
       case Operaciones.multiplicacion:
-        res.write("A.*B");
+        resultR = r1 * r2;
+        resultG = g1 * g2;
+        resultB = b1 * b2;
         break;
       case Operaciones.adicion:
-        res.write("min(A+B,1)");
+        resultR = math.min(r1 + r2, 1.0);
+        resultG = math.min(g1 + g2, 1.0);
+        resultB = math.min(b1 + b2, 1.0);
         break;
       case Operaciones.normal:
-        res.write("A");
+        resultR = r1;
+        resultG = g1;
+        resultB = b1;
         break;
       case Operaciones.aclarar:
-        res.write("max(A,B)");
+        resultR = math.max(r1, r2);
+        resultG = math.max(g1, g2);
+        resultB = math.max(b1, b2);
         break;
       case Operaciones.oscurecer:
-        res.write("min(A,B)");
+        resultR = math.min(r1, r2);
+        resultG = math.min(g1, g2);
+        resultB = math.min(b1, b2);
         break;
       case Operaciones.diferencia:
-        res.write("abs(A-B)");
+        resultR = (r1 - r2).abs();
+        resultG = (g1 - g2).abs();
+        resultB = (b1 - b2).abs();
         break;
       case Operaciones.subexposicion:
-        res.write("abs(A-B)");
+        resultR = (r1 - r2).abs();
+        resultG = (g1 - g2).abs();
+        resultB = (b1 - b2).abs();
         break;
       case Operaciones.sobreexposicion:
-        res.write("abs(A-B)");
+        resultR = (r1 - r2).abs();
+        resultG = (g1 - g2).abs();
+        resultB = (b1 - b2).abs();
         break;
       case Operaciones.superponer:
-        res.write("(A<0.5).*(2.*A.*B)+(A>=0.5).*(1-2.*(1-A).*(1-B))");
+        resultR = r1 < 0.5 ? 2 * r1 * r2 : 1 - 2 * (1 - r1) * (1 - r2);
+        resultG = g1 < 0.5 ? 2 * g1 * g2 : 1 - 2 * (1 - g1) * (1 - g2);
+        resultB = b1 < 0.5 ? 2 * b1 * b2 : 1 - 2 * (1 - b1) * (1 - b2);
         break;
     }
-    res.write(";disp(resultado*255);");
-    comando = res.toString();
-    print("comando: $comando");
-    var url = Uri.parse('http://localhost:8080/operacion-en-octave');
-    var body = jsonEncode({"command": comando});
-    try {
-      var response = await http.post(
-        url,
-        headers: {"Content-Type": "application/json"},
-        body: body,
-      );
-      print('Respuesta: ${response.body}');
-      final decoded = jsonDecode(response.body);
-      final outputStr = decoded['salida'] as String;
-      print("decodificado: $outputStr");
-final regex = RegExp(r"octave:\d+>\s+((?:\d+(?:\.\d+)?\s+){2}\d+(?:\.\d+)?)");
-final match = regex.firstMatch(outputStr.trim());
-
-if (match != null) {
-  final numerosStr = match.group(1)!; 
-  final numeros = numerosStr
-      .trim()
-      .split(RegExp(r"\s+")) 
-      .map((s) => double.parse(s).round())
-      .toList();
-  print("numeros: ${numeros}");
-      List<int> nuevoColor = numeros.toList();
-      nuevoColor.insert(0, 255);
-      return nuevoColor; 
-} else {
-      print("No se encontraron números en la salida.");}
-return [0, 0, 0, 0];
-    } catch (e) {
-      print('Error sending to server: $e');
-      return [0, 0, 0, 0];
-    }
+    
+    // Convert back to 0-255 range and create Color
+    return Color.fromARGB(
+      255,
+      (resultR * 255).round().clamp(0, 255),
+      (resultG * 255).round().clamp(0, 255),
+      (resultB * 255).round().clamp(0, 255),
+    );
   }
 
-  Future<void> guardarLienzoEnJSON() async {
-    StringBuffer buffer = StringBuffer('[');
+  void exportarLienzo() {
+    StringBuffer buffer = StringBuffer('[\n');
     for (int i = 0; i < pixeles.length; i++) {
-      buffer.write('[');
+      buffer.write('  [');
       for (int j = 0; j < pixeles[i].length; j++) {
         var pixel = pixeles[i][j];
-        buffer.write('${pixel.r} ${pixel.g} ${pixel.b}');
-        if (j < pixeles[i].length - 1) buffer.write('; ');
+        buffer.write('${(pixel.r * 255).round()}, ${(pixel.g * 255).round()}, ${(pixel.b * 255).round()}');
+        if (j < pixeles[i].length - 1) buffer.write(', ');
       }
       buffer.write(']');
-      if (i < pixeles.length - 1) buffer.write(',\n');
+      if (i < pixeles.length - 1) buffer.write(',');
+      buffer.write('\n');
     }
     buffer.write(']');
-    String octaveMatrix = buffer.toString();
-    print(octaveMatrix);
+    print('Canvas exported:');
+    print(buffer.toString());
   }}
 
 
